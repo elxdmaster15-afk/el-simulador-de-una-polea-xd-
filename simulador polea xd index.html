@@ -1,0 +1,1317 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador Industrial 3D — Polipasto, Tecle y Atwood</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <!-- Three.js r128 + OrbitControls desde CDN oficial -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background: #1e293b;
+      color: #f1f5f9;
+      user-select: none;
+    }
+    .font-mono-tech { font-family: 'JetBrains Mono', monospace; }
+
+    /* Glassmorphic industrial HMI panels */
+    .hmi-panel {
+      background: rgba(15, 23, 42, 0.90);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Hazard stripe */
+    .hazard-line {
+      background: repeating-linear-gradient(
+        -45deg,
+        #f59e0b,
+        #f59e0b 8px,
+        #0f172a 8px,
+        #0f172a 16px
+      );
+    }
+
+    /* Custom scrollbars */
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+    ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+    /* Range sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      border-radius: 999px;
+      background: #334155;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f59e0b;
+      border: 2px solid #0f172a;
+      cursor: pointer;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f59e0b;
+      border: 2px solid #0f172a;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="relative w-full h-full">
+
+  <!-- 3D WEBGL VIEWPORT -->
+  <div id="sceneContainer" class="absolute inset-0 w-full h-full z-0"></div>
+
+  <!-- TOP HEADER BAR -->
+  <header class="absolute top-0 left-0 right-0 z-20 pointer-events-none">
+    <div class="hazard-line h-1 w-full"></div>
+    <div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+      <!-- Brand / Title -->
+      <div class="hmi-panel rounded-xl px-3 py-1.5 flex items-center gap-2.5 pointer-events-auto">
+        <div class="w-8 h-8 rounded-lg bg-amber-500 text-slate-950 font-black flex items-center justify-center text-base shadow">⚙</div>
+        <div>
+          <h1 class="text-xs sm:text-sm font-extrabold tracking-tight leading-none flex items-center gap-1.5">
+            SIMULADOR INDUSTRIAL 3D
+            <span class="text-[9px] font-mono-tech bg-blue-600 px-1.5 py-0.5 rounded uppercase">Three.js</span>
+          </h1>
+          <p class="text-[10px] text-slate-300 leading-tight mt-0.5">Polipasto Factorial · Tecle 10:1 · Atwood</p>
+        </div>
+      </div>
+
+      <!-- Machine Selector -->
+      <div class="hmi-panel rounded-xl p-1 flex items-center gap-1 pointer-events-auto">
+        <button data-machine="polipasto" class="machine-tab px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-slate-950 transition-all">
+          Polipasto (n=4)
+        </button>
+        <button data-machine="tecle" class="machine-tab px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white hover:bg-slate-700/70 transition-all">
+          Tecle (10:1)
+        </button>
+        <button data-machine="atwood" class="machine-tab px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white hover:bg-slate-700/70 transition-all">
+          Atwood
+        </button>
+      </div>
+
+      <!-- Camera Quick Views & Status -->
+      <div class="flex items-center gap-1.5 pointer-events-auto">
+        <div class="hmi-panel rounded-xl p-1 hidden md:flex items-center gap-1">
+          <button data-cam="front" class="cam-btn px-2 py-1 rounded-lg text-[10px] font-semibold text-slate-200 hover:bg-slate-700 transition">Vista Frontal</button>
+          <button data-cam="iso" class="cam-btn px-2 py-1 rounded-lg text-[10px] font-semibold bg-slate-700 text-amber-400 transition">Isométrica</button>
+          <button data-cam="pulley" class="cam-btn px-2 py-1 rounded-lg text-[10px] font-semibold text-slate-200 hover:bg-slate-700 transition">Detalle Poleas</button>
+        </div>
+        <div class="hmi-panel rounded-xl px-2.5 py-1.5 flex items-center gap-2">
+          <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+          <span id="statusLabel" class="text-[10px] font-mono-tech font-bold uppercase text-slate-100">LISTO</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- LEFT COMPACT TOOLBAR (Vectors, X-Ray, Export) -->
+  <div class="absolute top-16 left-3 z-20 flex flex-col gap-1.5">
+    <button id="toggleVectorsBtn" class="hmi-panel px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-amber-400 hover:bg-slate-800/90 transition text-left flex items-center gap-1.5">
+      <span>↗</span> Vectores 3D: ON
+    </button>
+    <button id="toggleXrayBtn" class="hidden hmi-panel px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-slate-200 hover:bg-slate-800/90 transition text-left flex items-center gap-1.5">
+      <span>🔍</span> Rayos X: OFF
+    </button>
+    <button id="exportCsvBtn" class="hmi-panel px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-emerald-400 hover:bg-slate-800/90 transition text-left flex items-center gap-1.5">
+      <span>⤓</span> Exportar CSV
+    </button>
+    <button id="toggleGraphsBtn" class="hmi-panel px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-sky-300 hover:bg-slate-800/90 transition text-left flex items-center gap-1.5">
+      <span>📈</span> Gráficas: ON
+    </button>
+    <div class="hmi-panel px-2.5 py-1.5 rounded-xl text-[10px] font-mono-tech text-slate-300 pointer-events-none hidden sm:block">
+      Arrastrar: rotar 360°<br/>Rueda: zoom
+    </div>
+  </div>
+
+  <!-- RIGHT HMI / SCADA PANEL -->
+  <aside class="absolute top-16 right-3 bottom-20 z-20 w-[290px] sm:w-[310px] hmi-panel rounded-2xl p-3 flex flex-col gap-2.5 overflow-y-auto">
+    <!-- Telemetry Header -->
+    <div class="flex items-center justify-between border-b border-slate-700/80 pb-1.5">
+      <div class="flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+        <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-200">Telemetría HMI</h2>
+      </div>
+      <span id="formulaTag" class="text-[9px] font-mono-tech text-slate-400">d = 4h · g = 9.81</span>
+    </div>
+
+    <!-- Efficiency Gauge + Primary Metrics -->
+    <div class="grid grid-cols-3 gap-2">
+      <div class="col-span-1 bg-slate-950/70 rounded-xl border border-slate-700/70 p-1.5 flex flex-col items-center justify-center">
+        <canvas id="gaugeCanvas" width="84" height="58" class="w-full max-w-[84px]"></canvas>
+        <span class="text-[8px] text-slate-400 uppercase mt-0.5">Eficiencia η</span>
+        <span id="telEta" class="font-mono-tech text-[11px] font-bold text-emerald-400">100.000%</span>
+      </div>
+      <div class="col-span-2 grid grid-cols-2 gap-1.5">
+        <div class="bg-slate-950/60 rounded-lg border border-slate-700/60 px-2 py-1">
+          <div class="text-[8px] text-slate-400 uppercase">Tensión T</div>
+          <div id="telT" class="font-mono-tech text-xs font-bold text-cyan-300">43.805 N</div>
+        </div>
+        <div class="bg-slate-950/60 rounded-lg border border-slate-700/60 px-2 py-1">
+          <div class="text-[8px] text-slate-400 uppercase">Gancho R</div>
+          <div id="telR" class="font-mono-tech text-xs font-bold text-blue-300">175.221 N</div>
+        </div>
+        <div class="bg-slate-950/60 rounded-lg border border-slate-700/60 px-2 py-1">
+          <div class="text-[8px] text-slate-400 uppercase">Aceleración a</div>
+          <div id="telA" class="font-mono-tech text-xs font-bold text-amber-300">0.470 m/s²</div>
+        </div>
+        <div class="bg-slate-950/60 rounded-lg border border-slate-700/60 px-2 py-1">
+          <div class="text-[8px] text-slate-400 uppercase">Rapidez v</div>
+          <div id="telV" class="font-mono-tech text-xs font-bold text-emerald-300">0.000 m/s</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Power & Energy Mini Grid -->
+    <div class="grid grid-cols-4 gap-1 text-center">
+      <div class="bg-slate-900/70 rounded-lg py-1 px-0.5 border border-slate-700/50">
+        <div class="text-[8px] text-slate-400">P<sub>ent</sub></div>
+        <div id="telPent" class="font-mono-tech text-[10px] font-bold">0.000 W</div>
+      </div>
+      <div class="bg-slate-900/70 rounded-lg py-1 px-0.5 border border-slate-700/50">
+        <div class="text-[8px] text-slate-400">P<sub>sal</sub></div>
+        <div id="telPsal" class="font-mono-tech text-[10px] font-bold">0.000 W</div>
+      </div>
+      <div class="bg-slate-900/70 rounded-lg py-1 px-0.5 border border-slate-700/50">
+        <div class="text-[8px] text-slate-400">P<sub>dis</sub></div>
+        <div id="telPdis" class="font-mono-tech text-[10px] font-bold text-orange-400">0.000 W</div>
+      </div>
+      <div class="bg-slate-900/70 rounded-lg py-1 px-0.5 border border-slate-700/50">
+        <div class="text-[8px] text-slate-400">Pérdida Q</div>
+        <div id="telQ" class="font-mono-tech text-[10px] font-bold text-rose-400">0.000 J</div>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-between text-[9px] font-mono-tech text-slate-300 bg-slate-950/50 px-2 py-1 rounded-lg border border-slate-800">
+      <span id="telPos">d = 0.000 m | h = 0.000 m</span>
+      <span id="telK">K = 0.000 J</span>
+    </div>
+
+    <!-- 5 Report Presets -->
+    <div id="presetsBox" class="space-y-1">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Presets del Informe</div>
+      <div class="grid grid-cols-1 gap-1">
+        <button data-preset="ideal" class="preset-btn text-left px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-700 border border-slate-700 text-[10px] flex justify-between items-center transition">
+          <span><b>1. Ideal</b> (f=0, j=0)</span>
+          <span class="font-mono-tech text-emerald-400">a=0.470</span>
+        </button>
+        <button data-preset="const" class="preset-btn text-left px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-700 border border-slate-700 text-[10px] flex justify-between items-center transition">
+          <span><b>2. Fricción const.</b> (f=1 N)</span>
+          <span class="font-mono-tech text-cyan-300">η=97.76%</span>
+        </button>
+        <button data-preset="step1s" class="preset-btn text-left px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-700 border border-slate-700 text-[10px] flex justify-between items-center transition">
+          <span><b>3. Cambio a 1 s</b> (0→1.5 N)</span>
+          <span class="font-mono-tech text-amber-400">Q=1.148 J</span>
+        </button>
+        <button data-preset="inertia" class="preset-btn text-left px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-700 border border-slate-700 text-[10px] flex justify-between items-center transition">
+          <span><b>4. Inercia poleas</b> (j=0.5 kg)</span>
+          <span class="font-mono-tech text-indigo-300">a=0.274</span>
+        </button>
+        <button data-preset="locked" class="preset-btn text-left px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-rose-900/50 border border-slate-700 text-[10px] flex justify-between items-center transition">
+          <span><b>5. Bloqueo estático</b> (N=14 N)</span>
+          <span class="font-mono-tech text-rose-400">a=0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Sliders -->
+    <div class="space-y-2 text-[11px] pt-1 border-t border-slate-700/80">
+      <div>
+        <div class="flex justify-between mb-0.5">
+          <span id="labelM" class="text-slate-300">Carga M (llanta)</span>
+          <span id="valM" class="font-mono-tech font-bold text-white">17.65 kg</span>
+        </div>
+        <input id="sliderM" type="range" min="1" max="25" step="0.05" value="17.65" class="w-full" />
+      </div>
+      <div>
+        <div class="flex justify-between mb-0.5">
+          <span id="labelm" class="text-slate-300">Contrapeso m</span>
+          <span id="valm" class="font-mono-tech font-bold text-white">4.69 kg</span>
+        </div>
+        <input id="sliderm" type="range" min="1" max="25" step="0.01" value="4.69" class="w-full" />
+      </div>
+      <div id="ctrlF">
+        <div class="flex justify-between mb-0.5">
+          <span class="text-slate-300">Rozamiento f</span>
+          <span id="valF" class="font-mono-tech font-bold text-white">0.000 N</span>
+        </div>
+        <input id="sliderF" type="range" min="0" max="5" step="0.05" value="0" class="w-full" />
+      </div>
+      <div id="ctrlJ">
+        <div class="flex justify-between mb-0.5">
+          <span class="text-slate-300">Inercia poleas j</span>
+          <span id="valJ" class="font-mono-tech font-bold text-white">0.000 kg</span>
+        </div>
+        <input id="sliderJ" type="range" min="0" max="2" step="0.05" value="0" class="w-full" />
+      </div>
+      <div id="ctrlV0">
+        <div class="flex justify-between mb-0.5">
+          <span class="text-slate-300">Velocidad inicial v₀</span>
+          <span id="valV0" class="font-mono-tech font-bold text-white">0.000 m/s</span>
+        </div>
+        <input id="sliderV0" type="range" min="0" max="2" step="0.001" value="0" class="w-full" />
+        <button id="btnV0Min" class="text-[9px] font-mono-tech text-amber-400 hover:underline mt-0.5">
+          Usar v₀,ₘᵢₙ = 0.843 m/s (t = 0.94 s)
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- BOTTOM MINI GRAPHS (Collapsible) -->
+  <div id="graphsPanel" class="absolute bottom-20 left-3 z-20 hidden sm:flex gap-2 pointer-events-auto">
+    <div class="hmi-panel rounded-xl p-2 w-[230px]">
+      <div class="flex justify-between text-[9px] font-mono-tech text-slate-300 mb-1">
+        <span>Rapidez v(t)</span><span>m/s</span>
+      </div>
+      <canvas id="velChartCanvas" width="212" height="86" class="w-full h-[86px] rounded bg-slate-950/60 border border-slate-800"></canvas>
+    </div>
+    <div class="hmi-panel rounded-xl p-2 w-[230px]">
+      <div class="flex justify-between text-[9px] font-mono-tech text-slate-300 mb-1">
+        <span>Energía: <b class="text-sky-400">K</b> vs <b class="text-amber-400">Q</b></span><span>J</span>
+      </div>
+      <canvas id="energyChartCanvas" width="212" height="86" class="w-full h-[86px] rounded bg-slate-950/60 border border-slate-800"></canvas>
+    </div>
+  </div>
+
+  <!-- BOTTOM PLAYBACK BAR -->
+  <footer class="absolute bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
+    <div class="hmi-panel rounded-2xl px-3 py-2 flex flex-wrap items-center gap-3 w-full max-w-[1080px] pointer-events-auto">
+      <div class="flex items-center gap-1.5">
+        <button id="playBtn" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition shadow">▶ Play</button>
+        <button id="pauseBtn" class="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs transition">⏸ Pausa</button>
+        <button id="resetBtn" class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">↺ Reiniciar</button>
+      </div>
+      <div class="flex items-center gap-0.5" role="group" aria-label="Velocidad de la animación">
+        <span class="text-[10px] uppercase text-slate-400 mr-1">Velocidad</span>
+        <button data-speed="0.1" aria-pressed="false" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-bold font-mono-tech transition text-slate-300 hover:bg-slate-700">0.1×</button>
+        <button data-speed="0.25" aria-pressed="true" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-bold font-mono-tech transition bg-amber-500 text-slate-950">0.25×</button>
+        <button data-speed="0.5" aria-pressed="false" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-bold font-mono-tech transition text-slate-300 hover:bg-slate-700">0.5×</button>
+        <button data-speed="1" aria-pressed="false" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-bold font-mono-tech transition text-slate-300 hover:bg-slate-700">1×</button>
+        <button data-speed="2" aria-pressed="false" class="speed-btn px-2 py-1 rounded-lg text-[11px] font-bold font-mono-tech transition text-slate-300 hover:bg-slate-700">2×</button>
+      </div>
+      <div class="flex-1 flex items-center gap-2.5 min-w-[180px]">
+        <span id="timeReadout" class="font-mono-tech text-[11px] font-bold text-amber-400 whitespace-nowrap">t = 0.000 s</span>
+        <input id="timeScrubber" type="range" min="0" max="2.5" step="0.001" value="0" class="w-full" />
+        <span id="maxTimeReadout" class="font-mono-tech text-[11px] text-slate-400 whitespace-nowrap">/ 2.063 s</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 1. PHYSICS STATE & EXACT REPORT CALCULATIONS
+    // =========================================================================
+    const G = 9.81;
+    const D_MAX = 1.00;
+
+    const state = {
+      machine: 'polipasto',
+      M: 17.65,
+      m: 4.69,
+      f: 0.0,
+      j: 0.0,
+      v0: 0.0,
+      stepAt1s: false,
+      lockedMode: false,
+      normalN: 10.0,
+      muS: 0.20,
+      // Tecle
+      tecleM: 15.0,
+      tecleF: 20.0,
+      tecleV: 0.400,
+      xray: false,
+      // Atwood
+      atwoodA: 3.00,
+      atwoodB: 4.65,
+      // Playback
+      t: 0,
+      tMax: 2.063,
+      playing: false,
+      speed: 0.25, // velocidad de reproducción (no altera la física)
+      showVectors: true,
+      showGraphs: true,
+      timeline: []
+    };
+
+    function computeTimeline() {
+      const dt = 0.005;
+      const rows = [];
+      state.timeline = rows;
+
+      if (state.machine === 'polipasto') {
+        const D = (state.m - state.M / 4) * G;
+        const mEq = state.m + state.M / 16 + state.j;
+        const fsMax = state.lockedMode ? state.normalN * state.muS : 0;
+
+        if (state.lockedMode && state.v0 === 0 && D <= fsMax) {
+          state.tMax = 2.0;
+          for (let t = 0; t <= state.tMax + 1e-9; t += dt) {
+            rows.push({
+              t, x: 0, h: 0, v: 0, a: 0,
+              T: state.m * G, R: state.M * G,
+              Q: 0, K: 0, Krot: 0,
+              Pent: 0, Psal: 0, Pdis: 0,
+              eta: 100, D, fNow: D, locked: true
+            });
+          }
+          syncScrubber();
+          return;
+        }
+
+        let t = 0, x = 0, v = state.v0, Q = 0;
+        while (x < D_MAX && t <= 12.0) {
+          const fNow = state.stepAt1s ? (t >= 1.0 ? 1.50 : 0.0) : state.f;
+          const a = (D - fNow) / mEq;
+          if (t > 0 && v <= 0 && a <= 0) break;
+
+          const T = state.m * (G - a);
+          const R = state.M * (G + a / 4);
+          const h = x / 4;
+          const K = 0.5 * mEq * v * v;
+          const Krot = 0.5 * state.j * v * v;
+          const Pent = T * v;
+          const Psal = R * (v / 4);
+          const Pdis = fNow * v;
+          const eta = (T * D_MAX > 0) ? (100 * (R * (D_MAX / 4)) / (T * D_MAX)) : 100;
+
+          rows.push({ t, x, h, v, a, T, R, Q, K, Krot, Pent, Psal, Pdis, eta, D, fNow, locked: false });
+
+          const dx = Math.max(0, v * dt + 0.5 * a * dt * dt);
+          if (x + dx >= D_MAX) {
+            const rem = D_MAX - x;
+            let dtf = dt;
+            if (Math.abs(a) > 1e-8) {
+              dtf = (Math.sqrt(Math.max(0, v * v + 2 * a * rem)) - v) / a;
+            } else if (v > 0) {
+              dtf = rem / v;
+            }
+            dtf = Math.max(0, dtf);
+            t += dtf;
+            v = Math.max(0, v + a * dtf);
+            x = D_MAX;
+            Q += fNow * rem;
+            rows.push({
+              t, x, h: D_MAX / 4, v, a, T, R, Q,
+              K: 0.5 * mEq * v * v, Krot: 0.5 * state.j * v * v,
+              Pent: T * v, Psal: R * (v / 4), Pdis: fNow * v,
+              eta, D, fNow, locked: false
+            });
+            break;
+          }
+          x += dx;
+          v = Math.max(0, v + a * dt);
+          Q += fNow * dx;
+          t += dt;
+        }
+        state.tMax = rows.length ? rows[rows.length - 1].t : 0.1;
+
+      } else if (state.machine === 'tecle') {
+        const ratio = 10;
+        const Tload = state.tecleM * G;
+        const Fent = state.tecleF;
+        const vChain = state.tecleV;
+        const tTotal = D_MAX / vChain;
+        const fEq = Math.max(0, Fent - Tload / ratio);
+        const eta = Fent > 0 ? Math.min(100, Math.max(0, 100 * (Tload / ratio) / Fent)) : 0;
+
+        if (Fent < Tload / ratio - 1e-9) {
+          // Fuerza menor que Mg/10: no hay movimiento ni trabajo
+          state.tMax = tTotal;
+          for (let t = 0; t <= tTotal + 1e-9; t += dt) {
+            rows.push({ t, x: 0, h: 0, v: 0, a: 0, T: Fent, R: Tload, Q: 0, K: 0, Krot: 0,
+              Pent: 0, Psal: 0, Pdis: 0, eta: 0, D: Fent - Tload / ratio, fNow: 0, locked: false, weak: true });
+          }
+          syncScrubber();
+          return;
+        }
+
+        for (let t = 0; t <= tTotal + dt; t += dt) {
+          const tc = Math.min(t, tTotal);
+          const x = tc * vChain;
+          const h = x / ratio;
+          const K = 0.5 * state.tecleM * Math.pow(vChain / ratio, 2);
+          rows.push({
+            t: tc, x, h, v: vChain, a: 0,
+            T: Fent, R: Tload, Q: fEq * x, K, Krot: 0,
+            Pent: Fent * vChain, Psal: Tload * (vChain / ratio), Pdis: fEq * vChain,
+            eta, D: Fent - Tload / ratio, fNow: fEq, locked: false
+          });
+          if (tc >= tTotal) break;
+        }
+        state.tMax = tTotal;
+
+      } else {
+        const mA = state.atwoodA, mB = state.atwoodB;
+        const a = G * (mB - mA) / (mA + mB);
+        const aAbs = Math.abs(a);
+        const T = mA * (G + a);
+        const tTotal = aAbs > 1e-4 ? Math.sqrt((2 * D_MAX) / aAbs) : 2.0;
+
+        for (let t = 0; t <= tTotal + dt; t += dt) {
+          const tc = Math.min(t, tTotal);
+          const x = Math.min(D_MAX, 0.5 * aAbs * tc * tc);
+          const v = aAbs * tc;
+          rows.push({
+            t: tc, x, h: x, v, a,
+            T, R: mB * G, Q: 0, K: 0.5 * (mA + mB) * v * v, Krot: 0,
+            Pent: T * v, Psal: mA * G * v, Pdis: 0,
+            eta: 100, D: (mB - mA) * G, fNow: 0, locked: false
+          });
+          if (tc >= tTotal) break;
+        }
+        state.tMax = tTotal;
+      }
+      syncScrubber();
+    }
+
+    function syncScrubber() {
+      document.getElementById('timeScrubber').max = state.tMax.toFixed(3);
+      document.getElementById('maxTimeReadout').textContent = `/ ${state.tMax.toFixed(3)} s`;
+    }
+
+    function sampleAtTime(t) {
+      const rows = state.timeline;
+      if (!rows.length) return { t: 0, x: 0, h: 0, v: 0, a: 0, T: 0, R: 0, Q: 0, K: 0, Pent: 0, Psal: 0, Pdis: 0, eta: 100, D: 0, fNow: 0, locked: false };
+      if (t <= 0) return rows[0];
+      if (t >= state.tMax) return rows[rows.length - 1];
+      let lo = 0, hi = rows.length - 1;
+      while (lo < hi - 1) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid].t <= t) lo = mid; else hi = mid;
+      }
+      // Interpolación lineal de las magnitudes continuas para un movimiento suave
+      const p = rows[lo], q = rows[hi];
+      const k = q.t > p.t ? (t - p.t) / (q.t - p.t) : 0;
+      const out = Object.assign({}, p);
+      for (const key of ['x', 'h', 'v', 'Q', 'K', 'Krot', 'Pent', 'Psal', 'Pdis']) {
+        out[key] = p[key] + (q[key] - p[key]) * k;
+      }
+      out.t = t;
+      return out;
+    }
+
+    // =========================================================================
+    // 2. THREE.JS 3D INDUSTRIAL ENVIRONMENT
+    // =========================================================================
+    const container = document.getElementById('sceneContainer');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xcfd5dc);
+    scene.fog = new THREE.Fog(0xcfd5dc, 16, 42);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(5.2, 4.1, 8.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false; // las sombras solo se recalculan si algo se mueve
+    let needsRender = true;               // solo se dibuja cuando hay cambios
+    container.appendChild(renderer.domElement);
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 2.35, 0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    controls.minDistance = 2.5;
+    controls.maxDistance = 18;
+    controls.update();
+
+    // Lighting
+    const ambient = new THREE.HemisphereLight(0xf8fafc, 0x64748b, 0.78);
+    scene.add(ambient);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.95);
+    keyLight.position.set(7, 12, 8);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 1024;
+    keyLight.shadow.mapSize.height = 1024;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 30;
+    const dCam = 7;
+    keyLight.shadow.camera.left = -dCam;
+    keyLight.shadow.camera.right = dCam;
+    keyLight.shadow.camera.top = dCam;
+    keyLight.shadow.camera.bottom = -dCam;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xbae6fd, 0.35);
+    fillLight.position.set(-7, 5, -4);
+    scene.add(fillLight);
+
+    // Materials
+    const matSteel = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.42 });
+    const matDarkSteel = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.38 });
+    const matYellow = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.25, roughness: 0.45 });
+    const matBlue = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, metalness: 0.3, roughness: 0.5 });
+    const matRope = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85, metalness: 0.1 });
+    const matTire = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88, metalness: 0.08 });
+    const matRim = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.82, roughness: 0.25 });
+    const matWeight = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.45, roughness: 0.35 });
+    const matWeightBlue = new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.45, roughness: 0.35 });
+    const matAxleHeat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.3, emissive: 0x000000, emissiveIntensity: 0 });
+
+    // Concrete Floor & Subtle Grid
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.82, metalness: 0.05 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(24, 24, 0x64748b, 0x848d99);
+    grid.position.y = 0.005;
+    scene.add(grid);
+
+    // Back Concrete Wall
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(30, 10, 0.4),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.92 })
+    );
+    wall.position.set(0, 5, -5.2);
+    wall.receiveShadow = true;
+    scene.add(wall);
+
+    // Yellow Safety Zone Border on Floor
+    const zoneBorder = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(5.6, 0.02, 3.2)),
+      new THREE.LineBasicMaterial({ color: 0xf59e0b })
+    );
+    zoneBorder.position.set(0, 0.015, 0);
+    scene.add(zoneBorder);
+
+    // Industrial Steel Gantry (I-Beam Frame)
+    const BEAM_Y = 4.6;
+    const gantry = new THREE.Group();
+    [-2.5, 2.5].forEach(x => {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.28, BEAM_Y, 0.28), matDarkSteel);
+      col.position.set(x, BEAM_Y / 2, 0);
+      col.castShadow = true; col.receiveShadow = true;
+      gantry.add(col);
+
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.1, 0.56), matSteel);
+      foot.position.set(x, 0.05, 0);
+      gantry.add(foot);
+    });
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.34, 0.36), matDarkSteel);
+    topBeam.position.set(0, BEAM_Y + 0.12, 0);
+    topBeam.castShadow = true;
+    gantry.add(topBeam);
+    const beamFlangeTop = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.08, 0.5), matSteel);
+    beamFlangeTop.position.set(0, BEAM_Y + 0.3, 0);
+    gantry.add(beamFlangeTop);
+    scene.add(gantry);
+
+    // Industrial Blue/Yellow Racking (Background)
+    function createRack(rx, rz) {
+      const r = new THREE.Group();
+      for (const ox of [-1.2, 0, 1.2]) {
+        for (const oz of [-0.45, 0.45]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.8, 0.08), matBlue);
+          post.position.set(ox, 1.9, oz);
+          r.add(post);
+        }
+      }
+      [0.9, 1.9, 2.9, 3.6].forEach(y => {
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.08, 0.06), matYellow);
+        b1.position.set(0, y, 0.45); r.add(b1);
+        const b2 = b1.clone(); b2.position.z = -0.45; r.add(b2);
+        if (y < 3.5) {
+          const box = new THREE.Mesh(
+            new THREE.BoxGeometry(0.55, 0.42, 0.55),
+            new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 })
+          );
+          box.position.set(-0.55 + (y * 0.2), y + 0.25, 0);
+          box.castShadow = true;
+          r.add(box);
+        }
+      });
+      r.position.set(rx, 0, rz);
+      return r;
+    }
+    scene.add(createRack(-3.4, -3.6));
+    scene.add(createRack(3.4, -3.6));
+
+    // Yellow Safety Guardrails
+    function createGuardrail(gx, gz, len) {
+      const g = new THREE.Group();
+      [-len / 2, len / 2].forEach(ox => {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.95, 10), matYellow);
+        p.position.set(ox, 0.475, 0);
+        g.add(p);
+      });
+      [0.48, 0.92].forEach(y => {
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 10), matYellow);
+        rail.rotation.z = Math.PI / 2;
+        rail.position.set(0, y, 0);
+        g.add(rail);
+      });
+      g.position.set(gx, 0, gz);
+      return g;
+    }
+    scene.add(createGuardrail(-3.1, 1.6, 1.8));
+    scene.add(createGuardrail(3.1, 1.6, 1.8));
+
+    // Andon Signal Tower Light
+    const andonGroup = new THREE.Group();
+    const andonPole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 12), matSteel);
+    andonPole.position.y = 1.15;
+    andonGroup.add(andonPole);
+    const andonBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.1, 12), matDarkSteel);
+    andonBase.position.y = 0.05;
+    andonGroup.add(andonBase);
+
+    const lampMats = {
+      red: new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.1 }),
+      amber: new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.1 }),
+      green: new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.0 })
+    };
+    const lGreen = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.2, 16), lampMats.green);
+    lGreen.position.y = 2.4; andonGroup.add(lGreen);
+    const lAmber = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.2, 16), lampMats.amber);
+    lAmber.position.y = 2.62; andonGroup.add(lAmber);
+    const lRed = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.2, 16), lampMats.red);
+    lRed.position.y = 2.84; andonGroup.add(lRed);
+    andonGroup.position.set(-2.95, 0, -0.4);
+    scene.add(andonGroup);
+
+    // 3D Graduated Ruler Posts
+    function makeRulerPost(px, pz, maxLabel) {
+      const grp = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.2, 0.06), new THREE.MeshStandardMaterial({ color: 0xf8fafc }));
+      post.position.y = 1.1;
+      grp.add(post);
+      for (let i = 0; i <= 4; i++) {
+        const tick = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.08), matDarkSteel);
+        tick.position.y = 0.55 + i * 0.4;
+        grp.add(tick);
+      }
+      // Small canvas label at top
+      const c = document.createElement('canvas'); c.width = 128; c.height = 48;
+      const cx = c.getContext('2d');
+      cx.fillStyle = '#0f172a'; cx.fillRect(0, 0, 128, 48);
+      cx.fillStyle = '#f59e0b'; cx.font = 'bold 26px monospace'; cx.textAlign = 'center';
+      cx.fillText(maxLabel, 64, 33);
+      const tex = new THREE.CanvasTexture(c);
+      grp.userData.setLabel = text => {
+        cx.fillStyle = '#0f172a'; cx.fillRect(0, 0, 128, 48);
+        cx.fillStyle = '#f59e0b'; cx.fillText(text, 64, 33);
+        tex.needsUpdate = true;
+      };
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.22), new THREE.MeshBasicMaterial({ map: tex }));
+      sign.position.set(0, 2.34, 0.04);
+      grp.add(sign);
+      grp.position.set(px, 0, pz);
+      return grp;
+    }
+    const rulerLoad = makeRulerPost(-1.55, 0.2, '0.250m');
+    const rulerCW = makeRulerPost(2.15, 0.2, '1.00m');
+    scene.add(rulerLoad, rulerCW);
+
+    // Helper: 3D Pulley Wheel
+    function createPulley3D(radius = 0.24) {
+      const g = new THREE.Group();
+      const wheel = new THREE.Group();
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.045, 12, 28), matRim);
+      rim.castShadow = true;
+      wheel.add(rim);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.02, radius - 0.02, 0.06, 20), matSteel);
+      disc.rotation.x = Math.PI / 2;
+      wheel.add(disc);
+      for (let i = 0; i < 4; i++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(radius * 1.7, 0.03, 0.08), matDarkSteel);
+        spoke.rotation.z = (i * Math.PI) / 4;
+        wheel.add(spoke);
+      }
+      g.add(wheel);
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.16, 12), matAxleHeat);
+      axle.rotation.x = Math.PI / 2;
+      g.add(axle);
+      g.userData = { wheel, axle };
+      return g;
+    }
+
+    // Helper: 3D Tire Load
+    function createTire3D() {
+      const g = new THREE.Group();
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.14, 16, 30), matTire);
+      tire.castShadow = true;
+      g.add(tire);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.16, 18), matRim);
+      rim.rotation.x = Math.PI / 2;
+      g.add(rim);
+      const hook = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 8, 16, Math.PI * 1.4), matYellow);
+      hook.position.set(0, 0.52, 0);
+      hook.rotation.z = -0.5;
+      g.add(hook);
+      return g;
+    }
+
+    // Helper: pesa formada por botellas amarradas a una anilla
+    const matBottle = new THREE.MeshStandardMaterial({ color: 0xbfe3f5, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.75 });
+    const bottleParts = [ // geometría, ¿lleva el color de la pesa?, altura
+      [new THREE.CylinderGeometry(0.095, 0.095, 0.30, 16), false, -0.09],
+      [new THREE.CylinderGeometry(0.099, 0.099, 0.13, 16), true, -0.09],
+      [new THREE.CylinderGeometry(0.035, 0.095, 0.08, 16), false, 0.10],
+      [new THREE.CylinderGeometry(0.035, 0.035, 0.05, 12), false, 0.165],
+      [new THREE.CylinderGeometry(0.044, 0.044, 0.035, 12), true, 0.2075]
+    ];
+    function createWeight3D(mat) {
+      const g = new THREE.Group();
+      [[-0.1, -0.1], [0.1, -0.1], [-0.1, 0.1], [0.1, 0.1]].forEach(([x, z]) => {
+        bottleParts.forEach(([geo, colored, y]) => {
+          const part = new THREE.Mesh(geo, colored ? mat : matBottle);
+          part.position.set(x, y, z);
+          part.castShadow = true;
+          g.add(part);
+        });
+      });
+      [Math.PI / 4, -Math.PI / 4].forEach(angle => {
+        const tie = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.016, 0.016), matRope);
+        tie.rotation.y = angle;
+        tie.position.y = 0.19;
+        g.add(tie);
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.022, 8, 16), matSteel);
+      ring.position.y = 0.28;
+      g.add(ring);
+      return g;
+    }
+
+    // Etiqueta flotante (siempre mira a la cámara) con la masa o la fuerza
+    function addTag(parent, offsetX) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 176; canvas.height = 112;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.minFilter = THREE.LinearFilter;
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
+      sprite.scale.set(0.56, 0.356, 1);
+      sprite.position.x = offsetX;
+      parent.add(sprite);
+      let current = '';
+      parent.userData.setTag = (...lines) => {
+        const key = lines.join('|');
+        if (key === current) return;
+        current = key;
+        const ctx = canvas.getContext('2d');
+        const boxH = lines.length * 40 + 12, top = (canvas.height - boxH) / 2;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, top, canvas.width, boxH);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 28px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, top + 26 + i * 40));
+        texture.needsUpdate = true;
+      };
+    }
+
+    // Helper: Rope Cylinder stretched between y1 and y2
+    function createRope() {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 8), matRope);
+      m.castShadow = true;
+      return m;
+    }
+    function placeRope(rope, x, y1, y2, z) {
+      const len = Math.max(0.05, Math.abs(y2 - y1));
+      rope.scale.set(1, len, 1);
+      rope.position.set(x, (y1 + y2) / 2, z);
+    }
+
+    // =========================================================================
+    // 3. THREE MACHINES (GROUPS)
+    // =========================================================================
+    const poliGroup = new THREE.Group();
+    const tecleGroup = new THREE.Group();
+    const atwoodGroup = new THREE.Group();
+    scene.add(poliGroup, tecleGroup, atwoodGroup);
+
+    // --- A) POLIPASTO FACTORIAL (n=4) ---
+    const pFixed1 = createPulley3D(0.24); pFixed1.position.set(-0.6, BEAM_Y - 0.35, -0.14);
+    const pFixed2 = createPulley3D(0.24); pFixed2.position.set(-0.6, BEAM_Y - 0.35, 0.14);
+    const pMob1 = createPulley3D(0.24);   pMob1.position.set(-0.6, 2.0, -0.14);
+    const pMob2 = createPulley3D(0.24);   pMob2.position.set(-0.6, 2.0, 0.14);
+    const pGuide = createPulley3D(0.18);  pGuide.position.set(1.0, BEAM_Y - 0.28, 0.14);
+    const pTire = createTire3D();
+    const pCW = createWeight3D(matWeight);
+    const pRopes = [createRope(), createRope(), createRope(), createRope(), createRope()];
+    const pTopRope = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.62, 8), matRope);
+    pTopRope.rotation.z = Math.PI / 2;
+    pTopRope.position.set(0.2, BEAM_Y - 0.11, 0.14);
+    poliGroup.add(pFixed1, pFixed2, pMob1, pMob2, pGuide, pTire, pCW, pTopRope, ...pRopes);
+
+    // --- B) TECLE MANUAL (10:1) ---
+    const tHousingMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.35, roughness: 0.4, transparent: true, opacity: 1 });
+    const tHousing = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.56), tHousingMat);
+    tHousing.position.set(0, BEAM_Y - 0.4, 0);
+    tHousing.castShadow = true;
+    const tGear1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 12), matDarkSteel);
+    tGear1.rotation.x = Math.PI / 2; tGear1.position.set(-0.18, BEAM_Y - 0.4, 0);
+    const tGear2 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 10), matBlue);
+    tGear2.rotation.x = Math.PI / 2; tGear2.position.set(0.18, BEAM_Y - 0.4, 0);
+    const tLoadChain = createRope();
+    const tHandChain = createRope();
+    const tTire = createTire3D();
+    const tHandle = createWeight3D(matWeightBlue);
+    // Volante de la cadena de mando, separado hacia un costado
+    const HAND_X = 0.78, HAND_R = 0.2;
+    const tHandWheel = createPulley3D(HAND_R); tHandWheel.position.set(HAND_X, BEAM_Y - 0.4, 0);
+    const tBracket = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.09), matDarkSteel);
+    tBracket.position.set(0.62, BEAM_Y - 0.4, -0.12);
+    const tFreeChain = createRope();
+    const tChainEnd = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.015, 8, 16), matSteel);
+    tecleGroup.add(tHousing, tGear1, tGear2, tLoadChain, tHandChain, tTire, tHandle, tHandWheel, tBracket, tFreeChain, tChainEnd);
+
+    // --- C) MÁQUINA DE ATWOOD ---
+    const aPulley = createPulley3D(0.32); aPulley.position.set(0, BEAM_Y - 0.38, 0);
+    const aRopeA = createRope(), aRopeB = createRope();
+    const aMassA = createWeight3D(matWeightBlue);
+    const aMassB = createWeight3D(matWeight);
+    atwoodGroup.add(aPulley, aRopeA, aRopeB, aMassA, aMassB);
+
+    addTag(pCW, 0.52);
+    addTag(tHandle, 0.52);
+    addTag(aMassA, -0.52);
+    addTag(aMassB, 0.52);
+
+    // 3D Force Vectors (ArrowHelpers)
+    const vectorsGroup = new THREE.Group();
+    scene.add(vectorsGroup);
+    const arrMg = new THREE.ArrowHelper(new THREE.Vector3(0, -1, 0), new THREE.Vector3(), 0.9, 0xef4444, 0.18, 0.1);
+    const arrR  = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.85, 0x38bdf8, 0.18, 0.1);
+    const arrMgCw = new THREE.ArrowHelper(new THREE.Vector3(0, -1, 0), new THREE.Vector3(), 0.7, 0xef4444, 0.16, 0.09);
+    const arrT  = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.7, 0x22c55e, 0.16, 0.09);
+    vectorsGroup.add(arrMg, arrR, arrMgCw, arrT);
+
+    // =========================================================================
+    // 4. UPDATE 3D SCENE FROM SIMULATION SNAPSHOT
+    // =========================================================================
+    function update3D(snap) {
+      needsRender = true;
+      renderer.shadowMap.needsUpdate = true;
+      poliGroup.visible = state.machine === 'polipasto';
+      tecleGroup.visible = state.machine === 'tecle';
+      atwoodGroup.visible = state.machine === 'atwood';
+      vectorsGroup.visible = state.showVectors;
+      rulerLoad.visible = state.machine !== 'atwood';
+      rulerCW.visible = state.machine !== 'atwood';
+
+      // Andon Light State
+      lampMats.red.emissiveIntensity = (snap.locked || snap.weak) ? 1.8 : 0.08;
+      lampMats.amber.emissiveIntensity = (!snap.locked && state.machine === 'polipasto' && state.stepAt1s && snap.t >= 1.0) ? 1.8 : 0.08;
+      lampMats.green.emissiveIntensity = (!snap.locked && !snap.weak && !(state.stepAt1s && snap.t >= 1.0)) ? 1.4 : 0.08;
+
+      // Thermal glow on pulley axles proportional to dissipated power
+      const heat = Math.min(1, snap.Pdis / 1.5);
+      matAxleHeat.emissive.setHex(0xf97316);
+      matAxleHeat.emissiveIntensity = heat * 1.8;
+
+      const frac = Math.min(1, snap.x / D_MAX);
+      rulerLoad.userData.setLabel(state.machine === 'tecle' ? '0.100m' : '0.250m');
+      pCW.userData.setTag(`${state.m.toFixed(2)} kg`);
+      tHandle.userData.setTag(`${state.tecleF.toFixed(2)} N`, `≈ ${(state.tecleF / G).toFixed(2)} kg`);
+      aMassA.userData.setTag(`${state.atwoodA.toFixed(2)} kg`);
+      aMassB.userData.setTag(`${state.atwoodB.toFixed(2)} kg`);
+
+      if (state.machine === 'polipasto') {
+        const mobY = 2.0 + frac * (2.15 / 4);
+        const cwY = 3.55 - frac * 2.15;
+        pMob1.position.y = mobY;
+        pMob2.position.y = mobY;
+        pTire.position.set(-0.6, mobY - 0.85, 0);
+        pCW.position.set(1.0, cwY, 0.14);
+
+        // 4 parallel ropes with depth in Z
+        placeRope(pRopes[0], -0.82, BEAM_Y - 0.35, mobY, -0.14);
+        placeRope(pRopes[1], -0.38, BEAM_Y - 0.35, mobY, -0.14);
+        placeRope(pRopes[2], -0.82, BEAM_Y - 0.35, mobY, 0.14);
+        placeRope(pRopes[3], -0.38, BEAM_Y - 0.35, mobY, 0.14);
+        // Counterweight rope
+        placeRope(pRopes[4], 1.0, BEAM_Y - 0.28, cwY + 0.28, 0.14);
+
+        // Pulley rotation (ω = v / r)
+        const ang = snap.x / 0.24;
+        pFixed1.userData.wheel.rotation.z = -ang;
+        pFixed2.userData.wheel.rotation.z = ang;
+        pMob1.userData.wheel.rotation.z = -ang * 0.5;
+        pMob2.userData.wheel.rotation.z = ang * 0.5;
+        pGuide.userData.wheel.rotation.z = -snap.x / 0.18;
+
+        arrMg.position.set(-0.6, mobY - 1.22, 0.25);
+        arrR.position.set(-0.6, mobY + 0.28, 0.25);
+        arrMgCw.position.set(1.0, cwY - 0.25, 0.25);
+        arrT.position.set(1.0, cwY + 0.3, 0.25);
+
+      } else if (state.machine === 'tecle') {
+        tHousingMat.opacity = state.xray ? 0.32 : 1.0;
+        const handDrop = frac * 2.2;
+        const tireY = 1.6 + handDrop / 10;          // la carga sube 10 veces menos que la cadena
+        const handY = 3.35 - handDrop;
+        const freeY = 1.35 + handDrop;              // el otro extremo sube: la cadena no se estira
+        const pullX = HAND_X + HAND_R, freeX = HAND_X - HAND_R;
+        tTire.position.set(0, tireY, 0);
+        tHandle.position.set(pullX, handY, 0);
+        placeRope(tLoadChain, 0, BEAM_Y - 0.6, tireY + 0.5, 0);
+        placeRope(tHandChain, pullX, BEAM_Y - 0.4, handY + 0.28, 0);
+        placeRope(tFreeChain, freeX, BEAM_Y - 0.4, freeY, 0);
+        tChainEnd.position.set(freeX, freeY - 0.04, 0);
+        tHandWheel.userData.wheel.rotation.z = -handDrop / HAND_R;
+        tGear1.rotation.y = snap.x * 3.0;
+        tGear2.rotation.y = -snap.x * 30.0;
+
+        arrMg.position.set(0, tireY - 0.45, 0.25);
+        arrR.position.set(0, tireY + 0.55, 0.25);
+        arrMgCw.position.set(pullX, handY - 0.25, 0.25);
+        arrT.position.set(pullX, handY + 0.3, 0.25);
+
+      } else {
+        const dir = state.atwoodB >= state.atwoodA ? 1 : -1;
+        const yA = 2.4 + dir * frac * 1.05;
+        const yB = 2.4 - dir * frac * 1.05;
+        aMassA.position.set(-0.32, yA, 0);
+        aMassB.position.set(0.32, yB, 0);
+        placeRope(aRopeA, -0.32, BEAM_Y - 0.38, yA + 0.28, 0);
+        placeRope(aRopeB, 0.32, BEAM_Y - 0.38, yB + 0.28, 0);
+        aPulley.userData.wheel.rotation.z = -dir * snap.x / 0.32;
+
+        arrMg.position.set(-0.32, yA - 0.25, 0.2);
+        arrR.position.set(-0.32, yA + 0.3, 0.2);
+        arrMgCw.position.set(0.32, yB - 0.25, 0.2);
+        arrT.position.set(0.32, yB + 0.3, 0.2);
+      }
+    }
+
+    // =========================================================================
+    // 5. 2D TELEMETRY GAUGE & MINI CHARTS
+    // =========================================================================
+    function drawGauge(eta) {
+      const c = document.getElementById('gaugeCanvas');
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      const cx = c.width / 2, cy = c.height - 6, r = 30;
+      ctx.lineWidth = 7; ctx.lineCap = 'round';
+      ctx.strokeStyle = '#334155';
+      ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, Math.PI * 2); ctx.stroke();
+      const f = Math.max(0, Math.min(1, eta / 100));
+      ctx.strokeStyle = f > 0.9 ? '#10b981' : (f > 0.7 ? '#f59e0b' : '#ef4444');
+      ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, Math.PI + f * Math.PI); ctx.stroke();
+      const ang = Math.PI + f * Math.PI;
+      ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * (r - 6), cy + Math.sin(ang) * (r - 6)); ctx.stroke();
+    }
+
+    // Las curvas se dibujan una sola vez por simulación; en cada cuadro solo se mueve el cursor
+    let chartCache = null;
+    function buildChartCache(w, h) {
+      const rows = state.timeline;
+      const maxV = rows.reduce((mx, r) => Math.max(mx, r.v), 0.5) * 1.15;
+      const maxE = rows.reduce((mx, r) => Math.max(mx, r.K, r.Q), 1) * 1.15;
+      const layer = series => {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.lineWidth = 2;
+        series.forEach(([key, max, color]) => {
+          ctx.strokeStyle = color;
+          ctx.beginPath();
+          rows.forEach((r, i) => {
+            const x = (r.t / state.tMax) * (w - 8) + 4;
+            const y = h - 6 - (r[key] / max) * (h - 14);
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        });
+        return c;
+      };
+      return {
+        rows,
+        vel: layer([['v', maxV, '#38bdf8']]),
+        energy: layer([['K', maxE, '#38bdf8'], ['Q', maxE, '#f59e0b']])
+      };
+    }
+
+    function drawCharts(currentT) {
+      if (!state.showGraphs || !state.timeline.length) return;
+      const vc = document.getElementById('velChartCanvas');
+      const ec = document.getElementById('energyChartCanvas');
+      const w = vc.width, h = vc.height;
+      if (!chartCache || chartCache.rows !== state.timeline) chartCache = buildChartCache(w, h);
+      const cx = (currentT / state.tMax) * (w - 8) + 4;
+      [[vc, chartCache.vel], [ec, chartCache.energy]].forEach(([canvas, image]) => {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(image, 0, 0);
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(cx, 2); ctx.lineTo(cx, h - 2); ctx.stroke();
+      });
+    }
+
+    let lastHudText = 0;
+    function updateHUD(snap) {
+      document.getElementById('timeScrubber').value = snap.t.toFixed(3);
+      drawCharts(snap.t);
+      const now = performance.now();
+      if (state.playing && now - lastHudText < 100) return;
+      lastHudText = now;
+      document.getElementById('telT').textContent = `${snap.T.toFixed(3)} N`;
+      document.getElementById('telR').textContent = `${snap.R.toFixed(3)} N`;
+      document.getElementById('telA').textContent = `${snap.a.toFixed(3)} m/s²`;
+      document.getElementById('telV').textContent = `${snap.v.toFixed(3)} m/s`;
+      document.getElementById('telPent').textContent = `${snap.Pent.toFixed(3)} W`;
+      document.getElementById('telPsal').textContent = `${snap.Psal.toFixed(3)} W`;
+      document.getElementById('telPdis').textContent = `${snap.Pdis.toFixed(3)} W`;
+      document.getElementById('telQ').textContent = `${snap.Q.toFixed(3)} J`;
+      document.getElementById('telEta').textContent = snap.weak ? '—' : `${snap.eta.toFixed(3)}%`;
+      document.getElementById('telPos').textContent = `d = ${snap.x.toFixed(3)} m | h = ${snap.h.toFixed(3)} m`;
+      document.getElementById('telK').textContent = `K = ${snap.K.toFixed(3)} J`;
+      document.getElementById('timeReadout').textContent = `t = ${snap.t.toFixed(3)} s`;
+
+      const dot = document.getElementById('statusDot');
+      const lbl = document.getElementById('statusLabel');
+      if (snap.weak) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_#ef4444]';
+        lbl.textContent = 'FALTA FUERZA';
+      } else if (snap.locked) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_#ef4444]';
+        lbl.textContent = 'BLOQUEO';
+      } else if (state.machine === 'polipasto' && state.stepAt1s && snap.t >= 1.0) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#f59e0b]';
+        lbl.textContent = 'f = 1.50 N';
+      } else if (state.playing) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+        lbl.textContent = 'ACTIVO';
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400';
+        lbl.textContent = 'LISTO';
+      }
+      drawGauge(snap.eta);
+    }
+
+    // =========================================================================
+    // 6. UI CONTROLS & PRESETS
+    // =========================================================================
+    function syncUI() {
+      const isP = state.machine === 'polipasto';
+      const isT = state.machine === 'tecle';
+      document.getElementById('presetsBox').classList.toggle('hidden', !isP);
+      document.getElementById('ctrlF').classList.toggle('hidden', !isP);
+      document.getElementById('ctrlJ').classList.toggle('hidden', !isP);
+      document.getElementById('ctrlV0').classList.toggle('hidden', !isP);
+      document.getElementById('toggleXrayBtn').classList.toggle('hidden', !isT);
+
+      if (isP) {
+        document.getElementById('labelM').textContent = 'Carga M (llanta)';
+        document.getElementById('labelm').textContent = 'Contrapeso m';
+        document.getElementById('sliderM').value = state.M; document.getElementById('valM').textContent = `${state.M.toFixed(2)} kg`;
+        document.getElementById('sliderm').value = state.m; document.getElementById('valm').textContent = `${state.m.toFixed(2)} kg`;
+        document.getElementById('sliderF').value = state.f; document.getElementById('valF').textContent = `${state.f.toFixed(3)} N`;
+        document.getElementById('sliderJ').value = state.j; document.getElementById('valJ').textContent = `${state.j.toFixed(3)} kg`;
+        document.getElementById('sliderV0').value = state.v0; document.getElementById('valV0').textContent = `${state.v0.toFixed(3)} m/s`;
+        document.getElementById('formulaTag').textContent = 'd = 4h · g = 9.81';
+      } else if (isT) {
+        document.getElementById('labelM').textContent = 'Carga M (tecle)';
+        document.getElementById('labelm').textContent = 'Fuerza manual F';
+        document.getElementById('sliderM').value = state.tecleM; document.getElementById('valM').textContent = `${state.tecleM.toFixed(2)} kg`;
+        document.getElementById('sliderm').value = state.tecleF; document.getElementById('valm').textContent = `${state.tecleF.toFixed(2)} N`;
+        document.getElementById('formulaTag').textContent = `d = 10h · F mín = ${(state.tecleM * G / 10).toFixed(3)} N`;
+      } else {
+        document.getElementById('labelM').textContent = 'Masa A (izq)';
+        document.getElementById('labelm').textContent = 'Masa B (der)';
+        document.getElementById('sliderM').value = state.atwoodA; document.getElementById('valM').textContent = `${state.atwoodA.toFixed(2)} kg`;
+        document.getElementById('sliderm').value = state.atwoodB; document.getElementById('valm').textContent = `${state.atwoodB.toFixed(2)} kg`;
+        document.getElementById('formulaTag').textContent = 'Atwood · d = 1.00 m';
+      }
+    }
+
+    function applyPreset(p) {
+      state.machine = 'polipasto';
+      state.M = 17.65; state.m = 4.69; state.v0 = 0; state.stepAt1s = false; state.lockedMode = false;
+      if (p === 'ideal') { state.f = 0; state.j = 0; }
+      else if (p === 'const') { state.f = 1.0; state.j = 0; }
+      else if (p === 'step1s') { state.f = 0; state.j = 0; state.stepAt1s = true; }
+      else if (p === 'inertia') { state.f = 1.0; state.j = 0.5; }
+      else if (p === 'locked') { state.f = 1.2; state.j = 0; state.lockedMode = true; state.normalN = 14.0; state.muS = 0.20; }
+      state.t = 0; state.playing = false;
+      syncUI(); computeTimeline();
+      const s = sampleAtTime(0); update3D(s); updateHUD(s);
+    }
+
+    document.querySelectorAll('.machine-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.machine-tab').forEach(b => {
+          b.classList.remove('bg-amber-500', 'text-slate-950'); b.classList.add('text-slate-300');
+        });
+        btn.classList.add('bg-amber-500', 'text-slate-950'); btn.classList.remove('text-slate-300');
+        state.machine = btn.dataset.machine; state.t = 0; state.playing = false;
+        syncUI(); computeTimeline();
+        const s = sampleAtTime(0); update3D(s); updateHUD(s);
+      });
+    });
+
+    document.querySelectorAll('.cam-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.cam;
+        const [pos, target] = mode === 'front' ? [[0, 2.7, 8.6], [0, 2.4, 0]]
+          : mode === 'iso' ? [[5.2, 4.1, 8.2], [0, 2.35, 0]]
+          : [[-1.6, 4.5, 2.4], [-0.5, 3.8, 0]];
+        camMove = {
+          k: 0,
+          fromPos: camera.position.clone(), toPos: new THREE.Vector3(...pos),
+          fromTarget: controls.target.clone(), toTarget: new THREE.Vector3(...target)
+        };
+      });
+    });
+    let camMove = null;
+    controls.addEventListener('start', () => { camMove = null; }); // arrastrar cancela la transición
+    controls.addEventListener('change', () => { needsRender = true; });
+
+    document.querySelectorAll('.preset-btn').forEach(b => b.addEventListener('click', () => applyPreset(b.dataset.preset)));
+    document.querySelectorAll('.speed-btn').forEach(btn => btn.addEventListener('click', () => {
+      state.speed = parseFloat(btn.dataset.speed);
+      document.querySelectorAll('.speed-btn').forEach(b => {
+        const on = b === btn;
+        b.classList.toggle('bg-amber-500', on);
+        b.classList.toggle('text-slate-950', on);
+        b.classList.toggle('text-slate-300', !on);
+        b.classList.toggle('hover:bg-slate-700', !on);
+        b.setAttribute('aria-pressed', on);
+      });
+    }));
+    document.getElementById('playBtn').addEventListener('click', () => { if (state.t >= state.tMax) state.t = 0; state.playing = true; });
+    document.getElementById('pauseBtn').addEventListener('click', () => { state.playing = false; updateHUD(sampleAtTime(state.t)); });
+    document.getElementById('resetBtn').addEventListener('click', () => { state.playing = false; state.t = 0; const s = sampleAtTime(0); update3D(s); updateHUD(s); });
+    document.getElementById('timeScrubber').addEventListener('input', e => {
+      state.playing = false; state.t = parseFloat(e.target.value);
+      const s = sampleAtTime(state.t); update3D(s); updateHUD(s);
+    });
+    document.getElementById('toggleVectorsBtn').addEventListener('click', e => {
+      state.showVectors = !state.showVectors;
+      e.currentTarget.innerHTML = `<span>↗</span> Vectores 3D: ${state.showVectors ? 'ON' : 'OFF'}`;
+      update3D(sampleAtTime(state.t));
+    });
+    document.getElementById('toggleXrayBtn').addEventListener('click', e => {
+      state.xray = !state.xray;
+      e.currentTarget.innerHTML = `<span>🔍</span> Rayos X: ${state.xray ? 'ON' : 'OFF'}`;
+      update3D(sampleAtTime(state.t));
+    });
+    document.getElementById('toggleGraphsBtn').addEventListener('click', e => {
+      state.showGraphs = !state.showGraphs;
+      document.getElementById('graphsPanel').classList.toggle('sm:flex', state.showGraphs);
+      document.getElementById('graphsPanel').classList.toggle('hidden', !state.showGraphs);
+      e.currentTarget.innerHTML = `<span>📈</span> Gráficas: ${state.showGraphs ? 'ON' : 'OFF'}`;
+      drawCharts(state.t);
+    });
+    document.getElementById('btnV0Min').addEventListener('click', () => {
+      state.v0 = 0.843; state.f = 0; state.j = 0; state.stepAt1s = false; state.lockedMode = false; state.t = 0;
+      syncUI(); computeTimeline(); const s = sampleAtTime(0); update3D(s); updateHUD(s);
+    });
+    ['sliderM', 'sliderm', 'sliderF', 'sliderJ', 'sliderV0'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => {
+        if (state.machine === 'polipasto') {
+          state.M = parseFloat(document.getElementById('sliderM').value);
+          state.m = parseFloat(document.getElementById('sliderm').value);
+          state.f = parseFloat(document.getElementById('sliderF').value);
+          state.j = parseFloat(document.getElementById('sliderJ').value);
+          state.v0 = parseFloat(document.getElementById('sliderV0').value);
+          state.lockedMode = false; state.stepAt1s = false;
+        } else if (state.machine === 'tecle') {
+          state.tecleM = parseFloat(document.getElementById('sliderM').value);
+          state.tecleF = parseFloat(document.getElementById('sliderm').value);
+        } else {
+          state.atwoodA = parseFloat(document.getElementById('sliderM').value);
+          state.atwoodB = parseFloat(document.getElementById('sliderm').value);
+        }
+        state.t = 0; state.playing = false;
+        syncUI(); computeTimeline(); const s = sampleAtTime(0); update3D(s); updateHUD(s);
+      });
+    });
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const header = 't(s),x(m),h(m),v(m/s),a(m/s2),T(N),R(N),K(J),Q(J),Pent(W),Psal(W),Pdis(W),eta(%)\n';
+      const body = state.timeline.map(r => [r.t, r.x, r.h, r.v, r.a, r.T, r.R, r.K, r.Q, r.Pent, r.Psal, r.Pdis, r.eta].map(v => v.toFixed(4)).join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([header + body], { type: 'text/csv;charset=utf-8;' }));
+      a.download = `simulacion_3d_${state.machine}.csv`;
+      a.click();
+    });
+
+    // =========================================================================
+    // 7. ANIMATION LOOP & RESIZE
+    // =========================================================================
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      needsRender = true;
+    });
+
+    let lastTime = 0;
+    function animate(now) {
+      requestAnimationFrame(animate);
+      if (!lastTime) lastTime = now;
+      const dt = Math.min(0.1, (now - lastTime) / 1000);
+      lastTime = now;
+
+      if (state.playing) {
+        state.t += dt * state.speed;
+        if (state.t >= state.tMax) { state.t = state.tMax; state.playing = false; }
+        const snap = sampleAtTime(state.t);
+        update3D(snap);
+        updateHUD(snap);
+      }
+
+      if (camMove) {
+        camMove.k = Math.min(1, camMove.k + dt / 0.6);
+        const e = camMove.k * camMove.k * (3 - 2 * camMove.k);
+        camera.position.lerpVectors(camMove.fromPos, camMove.toPos, e);
+        controls.target.lerpVectors(camMove.fromTarget, camMove.toTarget, e);
+        if (camMove.k === 1) camMove = null;
+      }
+
+      controls.update();
+      if (needsRender) {
+        needsRender = false;
+        renderer.render(scene, camera);
+      }
+    }
+
+    // La barra inferior puede ocupar varias filas en pantallas angostas: los paneles se apartan
+    const footerBar = document.querySelector('footer');
+    new ResizeObserver(() => {
+      const space = Math.max(80, footerBar.offsetHeight + 20) + 'px';
+      document.querySelector('aside').style.bottom = space;
+      document.getElementById('graphsPanel').style.bottom = space;
+    }).observe(footerBar);
+
+    window.onload = function () {
+      applyPreset('ideal');
+      requestAnimationFrame(animate);
+    };
+  </script>
+</body>
+</html>
